@@ -672,7 +672,7 @@ impl eframe::App for DynamicIslandApp {
                 });
 
                 // 滚轮切模块
-                let scroll_y = ctx.input(|i| i.raw_scroll_delta.y);
+                let scroll_y = ctx.input(|i| i.smooth_scroll_delta.y);
                 if self.expanded
                     && top_resp.response.hovered()
                     && scroll_y.abs() > 8.0

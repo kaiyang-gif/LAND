@@ -72,6 +72,18 @@ pub fn parse_lrc(raw: &str) -> Vec<LyricLine> {
     out
 }
 
+fn url_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn sanitize_filename(name: &str) -> String {
     name.chars()
         .map(|c| match c {
@@ -202,15 +214,16 @@ pub fn fetch_online_lyrics_blocking(
             .build()
             .map_err(|e| format!("构建 HTTP 客户端失败: {e}"))?;
 
-        let mut req = client
-            .get("https://lrclib.net/api/get")
-            .query(&[("artist_name", artist), ("track_name", title)]);
+        let mut get_url = format!(
+            "https://lrclib.net/api/get?artist_name={}&track_name={}",
+            url_encode(artist),
+            url_encode(title),
+        );
         if duration_secs > 0 {
-            let dur_s = duration_secs.to_string();
-            req = req.query(&[("duration", dur_s.as_str())]);
+            get_url.push_str(&format!("&duration={duration_secs}"));
         }
 
-        if let Ok(resp) = req.send().await
+        if let Ok(resp) = client.get(&get_url).send().await
             && resp.status().is_success()
             && let Ok(item) = resp.json::<LrcLibItem>().await
             && let Some(synced) = item.synced_lyrics.filter(|s| !s.trim().is_empty())
@@ -227,9 +240,9 @@ pub fn fetch_online_lyrics_blocking(
         }
 
         let q = format!("{artist} {title}").trim().to_string();
+        let search_url = format!("https://lrclib.net/api/search?q={}", url_encode(&q));
         let resp = client
-            .get("https://lrclib.net/api/search")
-            .query(&[("q", q.as_str())])
+            .get(&search_url)
             .send()
             .await
             .map_err(|e| format!("在线歌词搜索失败: {e}"))?;

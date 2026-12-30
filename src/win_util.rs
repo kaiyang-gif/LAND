@@ -6,7 +6,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{
-    BOOL, CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM,
     LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
@@ -38,11 +38,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HWND_TOPMOST, IDI_APPLICATION, IsIconic, IsWindowVisible, LoadIconW, MF_SEPARATOR, MF_STRING,
     MSG, RegisterClassW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TranslateMessage, WNDCLASSW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+    TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WNDCLASSW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
     WM_DESTROY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::{BOOL, PCWSTR, PWSTR};
 
 use crate::config::SnapAnchor;
 use crate::state::TrayAction;
@@ -371,7 +371,7 @@ pub fn is_system_fullscreen_notification_state() -> Option<&'static str> {
 
 pub fn list_running_process_names() -> HashSet<String> {
     let mut out = HashSet::new();
-    let Ok(snap) = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } else {
+    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
         return out;
     };
     let mut entry = PROCESSENTRY32W {
@@ -432,7 +432,7 @@ pub fn system_uses_dark_theme() -> bool {
 pub fn set_autostart_registry(enable: bool) -> Result<(), String> {
     if enable {
         let exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败: {e}"))?;
-        let val = format!(""{}"", exe.display());
+        let val = format!("\"{}\"", exe.display());
         let st = Command::new("reg")
             .args([
                 "add",

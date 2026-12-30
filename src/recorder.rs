@@ -801,6 +801,7 @@ fn spawn_instant_replay(
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stop_c = Arc::clone(&stop_flag);
     let dir_c = dir.clone();
+    let ffmpeg_c = ffmpeg.clone();
 
     if let Ok(mut s) = shared.lock() {
         s.replay_active = true;
@@ -814,12 +815,12 @@ fn spawn_instant_replay(
             .first()
             .map(|m| (m.left, m.top, even((m.right - m.left) as u32), even((m.bottom - m.top) as u32)))
             .unwrap_or((0, 0, 1920, 1080));
-        let enc = pick_ffmpeg_encoder(&ffmpeg, cfg.prefer_hevc, cfg.prefer_hw_encoder);
+        let enc = pick_ffmpeg_encoder(&ffmpeg_c, cfg.prefer_hevc, cfg.prefer_hw_encoder);
         let chunk_secs = 5u32;
         let keep_chunks = ((cfg.replay_buffer_secs.clamp(30, 60) + chunk_secs - 1) / chunk_secs) as usize + 1;
         let pattern = dir_c.join("chunk_%05d.mkv").to_string_lossy().to_string();
 
-        let child = Command::new(&ffmpeg)
+        let child = Command::new(&ffmpeg_c)
             .args([
                 "-y",
                 "-f",
