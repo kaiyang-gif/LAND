@@ -54,9 +54,9 @@
 
 ## 三、常见问题与说明
 
-1. **首次 GitHub Actions 编译注意事项**：
+1. **依赖版本与 v2 编译修复说明**：
    - `Cargo.toml` 锁定了 `eframe = "0.38.1"`（需要 Rust ≥ 1.95，工作流使用 `stable` 工具链）、`windows = "0.62.2"` 和 `windows-capture = "2.0.1"`。
-   - 若因上游 `windows-capture 2.0.1` 的 `VideoSettingsSubType` 或 `VideoSettingsBuilder` 方法名变动导致报错，可在 Actions 构建日志中查看具体签名提示并微调 `src/recorder.rs` 的 `build_video_encoder` 函数。
+   - v2 已修复首次 GitHub Actions 构建中的问题：补齐 `Win32_System_Com_StructuredStorage` 与 `Win32_System_Variant` 特性（`IMMDevice::Activate`）、将 `InternalCaptureControl` 改为从 `windows_capture::graphics_capture_api` 导入、将 `item.size()` 改为 `(i32, i32)` 元组解构，并将 `ui.id()` 更新为 `ui.scope_id()`。
 2. **微信 / QQ 通知权限**：
    - 需在微信与 QQ 内开启“使用系统通知”，并确认 Windows 系统通知未屏蔽它们。
    - 部分 Windows 版本上未签名的普通 `.exe` 可能被限制读取 `UserNotificationListener`；若界面提示未获授权，需打包 MSIX Sparse Package 并声明 `userNotificationListener` 权限。

@@ -7,11 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
-use windows_capture::capture::{Context, GraphicsCaptureApiHandler, InternalCaptureControl};
+use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
 use windows_capture::encoder::{
     AudioSettingsBuilder, ContainerSettingsBuilder, VideoEncoder, VideoSettingsBuilder,
     VideoSettingsSubType,
 };
+use windows_capture::graphics_capture_api::InternalCaptureControl;
 use windows_capture::frame::Frame;
 use windows_capture::graphics_capture_picker::GraphicsCapturePicker;
 use windows_capture::settings::{
@@ -288,9 +289,9 @@ fn spawn_capture(
                 return Ok(None);
             };
 
-            let size = item.size()?;
-            let width = size.Width.max(2) as u32;
-            let height = size.Height.max(2) as u32;
+            let (raw_w, raw_h) = item.size()?;
+            let width = raw_w.max(2) as u32;
+            let height = raw_h.max(2) as u32;
             let width = width - (width % 2);
             let height = height - (height % 2);
 

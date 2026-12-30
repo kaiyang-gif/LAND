@@ -227,7 +227,7 @@ impl eframe::App for DynamicIslandApp {
                 if drag_rect.is_positive() {
                     let drag = ui.interact(
                         drag_rect,
-                        ui.id().with("island_drag_bar"),
+                        ui.scope_id().with("island_drag_bar"),
                         egui::Sense::drag(),
                     );
                     if drag.drag_started() {
