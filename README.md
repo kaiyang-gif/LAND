@@ -1,70 +1,59 @@
-# WinIsland (`win-dynamic-island`)
+# WinIsland v0.3 (`win-dynamic-island`)
 
-纯 Rust 编写的 Windows 灵动岛桌面工具，支持：
+纯 Rust 编写的 Windows 灵动岛桌面工具（覆盖 7 大模块）：
 
-- **音乐界面联动**：基于 Windows SMTC（`GlobalSystemMediaTransportControlsSessionManager`），联动网易云音乐、QQ 音乐、Spotify、浏览器播放器等。
-- **微信 / QQ 消息上岛**：通过 `UserNotificationListener` 轮询系统 Toast 通知并弹出 6 秒横幅预览与历史列表。
-- **4K 屏幕录制 + 系统音频内录 + H.265/HEVC 硬编**：基于 `windows-capture 2.0.1` + 纯 Win32 WASAPI Loopback（自动静音补帧防音画漂移）+ `ffmpeg` 无损快封装；HEVC 不可用时自动回退至 H.264。
-- **全局快捷键**：`Ctrl + Shift + R` 开始/停止录屏，`Ctrl + Shift + P` 暂停/恢复录屏。
-- **实时汇率计算与转换**：内置免 Key 开放汇率源 `open.er-api.com`，支持常见币种双向即时换算。
+1. **音乐联动与歌词**
+   - Windows SMTC 联动网易云音乐、QQ 音乐、酷狗音乐、Spotify、Apple Music、foobar2000 与浏览器网页音频。
+   - 封面解码显示、歌名/歌手/专辑、系统时间轴本地插值、进度条拖动、切歌与播放暂停。
+   - 歌词优先级：**本地 `.lrc` → 本地缓存 → 在线歌词库 (LRCLIB)**；支持单行/双行/全屏面板三模式、手动匹配/粘贴与按曲目记忆偏移。
+   - **打断与续播**：剪辑软件/游戏占用运行期间自动暂停不抢控制权、胶囊收起为占用方精简态；**仅进程真正退出后**恢复原播放器、原曲目与原进度（最小化不触发、打断期间手动操作不覆盖、30 秒内同应用只触发一次）。
 
----
+2. **通知接收**
+   - 监听微信、QQ、钉钉等 Windows 系统 Toast 通知；默认直接显示正文，长消息最多 2 行点击展开/收起；无正文按标题原文显示。
+   - **隐私模式可选且默认关闭**（按应用独立勾选）。
+   - 同屏最多 3 条卡片，超出折叠为 `+N 条`，10 秒无操作自动收起；支持黑白名单、关键词高亮、免打扰时段、点击跳转客户端、从通知中心移除、历史搜索回溯。
+   - **前置条件**：客户端开启“在通知中心显示”；未上架商店的 `.exe` 需配合 `msix/AppxManifest.xml` 完成 Sparse Package 签名注册并在系统设置手动授权通知访问。
 
-## 一、上传到 GitHub 自动打包（推荐）
+3. **汇率转换与计算（纯 `rust_decimal` 十进制计算）**
+   - 支持自然语言（`1000 usd to cny`、`100 美元 换 人民币`）与括号/四则/混算表达式（`12.5*3.2`、`100 usd + 5000 jpy to cny`）。
+   - 默认免费日更源（`open.er-api.com`），可选中国银行现汇/现钞牌价（`boc.cn`），预留付费实时源 `FxProvider` 扩展槽位；离线缓存兜底并支持手动锁定自定义汇率。
 
-1. 在 GitHub 新建一个仓库（例如 `win-dynamic-island`）。
-2. 将本项目**全部文件（包括隐藏目录 `.github/workflows/build-windows.yml`）**推送到仓库根目录：
+4. **4K 视频录制**
+   - 仅手动开启（绝无游戏自动录制）；支持窗口/显示器选择（WGC）、主屏直录与自定义区域（FFmpeg）。
+   - 4K/2K/1080p/原生、30/60fps、码率可调、HEVC/H.264 硬件编码优先。
+   - 双路 WASAPI（系统声 + 麦克风），可混音或双轨封装，录制中一键静音麦克风；倒计时、暂停续录（自动切分片防时间轴跳变）、按时长/体积自动分段、崩溃保留已完成分片、DRM 黑屏明示、30–60s 即时回放存盘。
 
-   ```bash
-   git init
-   git add .
-   git commit -m "init win-dynamic-island"
-   git branch -M main
-   git remote add origin https://github.com/<你的用户名>/win-dynamic-island.git
-   git push -u origin main
-   ```
+5. **剪贴板**
+   - `WM_CLIPBOARDUPDATE` 事件驱动监听文本、图片、文件路径（默认上限 200 条），支持搜索、类型筛选、置顶、删除、清空。
+   - `Ctrl+Shift+V` 唤起面板，按数字键 `1`–`9` 直接粘贴回原窗口。
+   - 自动跳过密码管理器/银行进程、正则脱敏身份证/银行卡/手机号/密钥、`ChaCha20-Poly1305` 本地加密存储、超大内容过滤、7 天/30 天/永久自动清理。
 
-   > 注意：如果使用 GitHub 网页拖拽上传，可能会漏掉 `.github` 隐藏目录；请确保仓库里存在 `.github/workflows/build-windows.yml`。
+6. **胶囊形态与交互**
+   - 收起 `216×42`、展开 `500×188`（高面板态自动增高），全圆角形变过渡、贴边/悬浮拖拽、四边 9 锚点、多显示器独立 DPI。
+   - 深色/浅色/跟随系统三套主题、圆角与阴影可调、60/120/144Hz 自适应帧率与空闲降帧。
+   - 悬停展开、点击展开、滚轮切模块、右键菜单、悬停置顶、鼠标穿透、`WS_EX_NOACTIVATE` 不抢焦点、托盘图标、单实例、开机自启、快捷键总表、配置导入导出。
 
-3. 推送后进入仓库的 **Actions** 页面，等待 **Build Windows Package** 工作流运行完成（也可手动点击 **Run workflow**）。
-4. 在完成的任务底部 **Artifacts** 中下载 `win-dynamic-island-windows-x64.zip`。
-5. 若想自动发布到 **Releases** 页面，打一个 `v` 开头标签并推送即可：
-
-   ```bash
-   git tag v0.2.0
-   git push origin v0.2.0
-   ```
-
----
-
-## 二、安装与使用
-
-解压下载的 `win-dynamic-island-windows-x64.zip` 后，有两种用法：
-
-- **直接运行**：双击 `win-dynamic-island.exe`（便携绿色版）。
-- **本地安装（含快捷方式 / 可选开机自启）**：在解压目录右键 PowerShell 执行：
-
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File .\install.ps1
-  ```
-
-  卸载时执行 `install.ps1` 同级或 `%LOCALAPPDATA%\WinIsland\uninstall.ps1`。
+7. **游戏与全屏场景规则**
+   - 叠加判定 D3D 全屏/演示模式、前台无边框铺满与用户游戏进程白名单；触发后约 250–500ms 内隐藏胶囊，结束后约 0.75–1s 自动恢复（后台服务与录制不中断；录制中自动切换为角落指示点）。
 
 ---
 
-## 三、常见问题与说明
+## GitHub Actions 打包与安装
 
-1. **依赖版本与 v2 编译修复说明**：
-   - `Cargo.toml` 锁定了 `eframe = "0.38.1"`（需要 Rust ≥ 1.95，工作流使用 `stable` 工具链）、`windows = "0.62.2"` 和 `windows-capture = "2.0.1"`。
-   - v2 已修复首次 GitHub Actions 构建中的问题：补齐 `Win32_System_Com_StructuredStorage` 与 `Win32_System_Variant` 特性（`IMMDevice::Activate`）、将 `InternalCaptureControl` 改为从 `windows_capture::graphics_capture_api` 导入、将 `item.size()` 改为 `(i32, i32)` 元组解构，并将 `ui.id()` 更新为 `ui.scope_id()`。
-2. **微信 / QQ 通知权限**：
-   - 需在微信与 QQ 内开启“使用系统通知”，并确认 Windows 系统通知未屏蔽它们。
-   - 部分 Windows 版本上未签名的普通 `.exe` 可能被限制读取 `UserNotificationListener`；若界面提示未获授权，需打包 MSIX Sparse Package 并声明 `userNotificationListener` 权限。
-3. **4K 录屏音视频合流**：
-   - 开启“系统音频内录”后，程序会在录屏结束时调用系统 `PATH` 中的 `ffmpeg` 执行 `-c:v copy -c:a aac` 无损快封装。若本机未安装 `ffmpeg`，视频与 `.audio.wav` 音轨会同时保留在 `%USERPROFILE%\Videos` 下。
-   - 若出现 HEVC 回退到 H.264 的提示，请确认已安装 Windows **HEVC 视频扩展** 及最新显卡驱动。
-4. **本地编译**：
+1. 将本项目根目录内**所有文件**（包含 `.github/workflows/build-windows.yml`、`Cargo.toml`、`src/`、`scripts/`、`msix/`、`README.md`）推送至 GitHub 仓库。
+   > 若仓库里之前有 `.github/workflows/main.yml`，请删掉旧文件，只保留一个工作流避免重复构建。
+2. 前往 **Actions** 等待 **Build Windows Package** 变绿后，在底部 **Artifacts** 下载 `win-dynamic-island-windows-x64.zip`。
+3. 解压后双击 `win-dynamic-island.exe` 直接运行，或执行 `install.ps1` 安装到 `%LOCALAPPDATA%\WinIsland`。
+4. **音视频封装 / 区域录屏 / 即时回放** 依赖系统 `PATH` 中的 `ffmpeg`；未安装时仍可使用原生 WGC 分片录屏并保留 WAV 音轨。
 
-   ```powershell
-   cargo build --release
-   ```
+## 全局快捷键
+
+| 快捷键 | 功能 |
+| :--- | :--- |
+| `Ctrl + Shift + R` | 开始 / 停止录屏 |
+| `Ctrl + Shift + P` | 暂停 / 恢复录屏 |
+| `Ctrl + Shift + M` | 录制中一键静音麦克风 |
+| `Ctrl + Shift + S` | 即时回放存盘 (30-60s) |
+| `Ctrl + Shift + V` | 唤起剪贴板历史面板（数字 1-9 直贴） |
+| `Ctrl + Shift + I` | 显示 / 隐藏灵动岛（全屏时临时唤出） |
+| `Ctrl + Shift + T` | 切换鼠标穿透开关 |

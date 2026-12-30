@@ -1,20 +1,22 @@
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
     IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX,
-    eConsole, eRender,
+    eCapture, eConsole, eRender,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
     CoUninitialize,
 };
+
+pub const TARGET_SAMPLE_RATE: u32 = 48_000;
 
 #[derive(Debug, Clone)]
 pub struct AudioSummary {
@@ -36,8 +38,8 @@ impl AudioCaptureHandle {
         match self.join.take() {
             Some(handle) => handle
                 .join()
-                .map_err(|_| "音频内录线程异常退出".to_string())?,
-            None => Err("音频内录线程句柄已释放".to_string()),
+                .map_err(|_| "音频采集线程异常退出".to_string())?,
+            None => Err("音频采集线程句柄已释放".to_string()),
         }
     }
 }
@@ -161,6 +163,34 @@ fn sample_to_i16(frame: &[u8], ch: usize, fmt: RawSampleFormat) -> i16 {
     }
 }
 
+/// 简单线性重采样到 48 kHz 立体声 i16
+fn resample_stereo(src: &[(i16, i16)], src_rate: u32, dst_rate: u32, out: &mut Vec<u8>) {
+    if src.is_empty() {
+        return;
+    }
+    if src_rate == dst_rate {
+        out.reserve(src.len() * 4);
+        for &(l, r) in src {
+            out.extend_from_slice(&l.to_le_bytes());
+            out.extend_from_slice(&r.to_le_bytes());
+        }
+        return;
+    }
+    let ratio = src_rate as f64 / dst_rate as f64;
+    let dst_len = ((src.len() as f64) / ratio).round().max(1.0) as usize;
+    out.reserve(dst_len * 4);
+    for i in 0..dst_len {
+        let pos = i as f64 * ratio;
+        let idx = (pos.floor() as usize).min(src.len() - 1);
+        let next = (idx + 1).min(src.len() - 1);
+        let frac = pos - idx as f64;
+        let l = (src[idx].0 as f64 * (1.0 - frac) + src[next].0 as f64 * frac) as i16;
+        let r = (src[idx].1 as f64 * (1.0 - frac) + src[next].1 as f64 * frac) as i16;
+        out.extend_from_slice(&l.to_le_bytes());
+        out.extend_from_slice(&r.to_le_bytes());
+    }
+}
+
 struct WavWriter {
     writer: BufWriter<File>,
     data_bytes: u32,
@@ -237,7 +267,13 @@ fn drain_packets(capture_client: &IAudioCaptureClient) -> Result<(), String> {
     Ok(())
 }
 
-pub fn start_loopback_wav(wav_path: String, paused: Arc<AtomicBool>) -> AudioCaptureHandle {
+/// 启动系统内录（is_mic = false）或麦克风采集（is_mic = true）
+pub fn start_wasapi_wav(
+    wav_path: String,
+    is_mic: bool,
+    paused: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
+) -> AudioCaptureHandle {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stop_c = Arc::clone(&stop_flag);
 
@@ -245,7 +281,7 @@ pub fn start_loopback_wav(wav_path: String, paused: Arc<AtomicBool>) -> AudioCap
         let com_hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let should_uninit = com_hr.is_ok();
 
-        let result = run_loopback_inner(wav_path, stop_c, paused);
+        let result = run_capture_inner(wav_path, is_mic, stop_c, paused, muted);
 
         if should_uninit {
             unsafe { CoUninitialize() };
@@ -259,17 +295,20 @@ pub fn start_loopback_wav(wav_path: String, paused: Arc<AtomicBool>) -> AudioCap
     }
 }
 
-fn run_loopback_inner(
+fn run_capture_inner(
     wav_path: String,
+    is_mic: bool,
     stop_flag: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
 ) -> Result<AudioSummary, String> {
     let enumerator: IMMDeviceEnumerator =
         unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
             .map_err(|e| format!("创建 MMDeviceEnumerator 失败: {e}"))?;
 
-    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }
-        .map_err(|e| format!("未找到默认播放设备: {e}"))?;
+    let data_flow = if is_mic { eCapture } else { eRender };
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(data_flow, eConsole) }
+        .map_err(|e| format!("未找到默认{}设备: {e}", if is_mic { "麦克风" } else { "播放" }))?;
 
     let audio_client: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }
         .map_err(|e| format!("激活 IAudioClient 失败: {e}"))?;
@@ -279,34 +318,39 @@ fn run_loopback_inner(
     let _pwfx_guard = CoTaskMemGuard(pwfx as *mut c_void);
 
     let fmt = parse_mix_format(pwfx)?;
+    let stream_flags = if is_mic {
+        0
+    } else {
+        AUDCLNT_STREAMFLAGS_LOOPBACK
+    };
 
-    let hns_buffer_duration: i64 = 2_000_000;
     unsafe {
         audio_client
             .Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK,
-                hns_buffer_duration,
+                stream_flags,
+                2_000_000,
                 0,
                 pwfx,
                 None,
             )
-            .map_err(|e| format!("初始化 WASAPI Loopback 失败: {e}"))?;
+            .map_err(|e| format!("初始化 WASAPI 采集失败: {e}"))?;
     }
 
     let capture_client: IAudioCaptureClient = unsafe { audio_client.GetService() }
         .map_err(|e| format!("获取 IAudioCaptureClient 失败: {e}"))?;
 
-    let mut wav = WavWriter::create(&wav_path, fmt.sample_rate)
+    let mut wav = WavWriter::create(&wav_path, TARGET_SAMPLE_RATE)
         .map_err(|e| format!("创建临时 WAV 文件失败: {e}"))?;
 
-    unsafe { audio_client.Start() }.map_err(|e| format!("启动音频回环捕获失败: {e}"))?;
+    unsafe { audio_client.Start() }.map_err(|e| format!("启动音频捕获失败: {e}"))?;
 
     let mut frames_written: u64 = 0;
     let mut active_elapsed = Duration::ZERO;
     let mut last_tick = Instant::now();
-    let mut scratch = Vec::<u8>::with_capacity(fmt.sample_rate as usize / 10 * 4);
-    let silence_tolerance = (fmt.sample_rate / 25) as u64;
+    let mut stereo_buf: Vec<(i16, i16)> = Vec::with_capacity(fmt.sample_rate as usize / 20);
+    let mut scratch = Vec::<u8>::with_capacity(TARGET_SAMPLE_RATE as usize / 10 * 4);
+    let silence_tolerance = (TARGET_SAMPLE_RATE / 25) as u64;
 
     while !stop_flag.load(Ordering::Relaxed) {
         let now = Instant::now();
@@ -321,6 +365,7 @@ fn run_loopback_inner(
 
         active_elapsed += dt;
         let mut received_any = false;
+        let is_muted = is_mic && muted.load(Ordering::Relaxed);
 
         loop {
             let next_frames = unsafe { capture_client.GetNextPacketSize() }
@@ -333,33 +378,35 @@ fn run_loopback_inner(
             let mut data_ptr = std::ptr::null_mut();
             let mut num_frames = 0u32;
             let mut flags = 0u32;
-
             unsafe {
                 capture_client
                     .GetBuffer(&mut data_ptr, &mut num_frames, &mut flags, None, None)
                     .map_err(|e| format!("获取音频数据失败: {e}"))?;
             }
 
-            let num_frames_usize = num_frames as usize;
-            let expected_frames = (active_elapsed.as_secs_f64() * fmt.sample_rate as f64) as u64;
-            if expected_frames > frames_written + num_frames as u64 + silence_tolerance {
-                let pad_frames = (expected_frames - frames_written - num_frames as u64) as usize;
+            let nf = num_frames as usize;
+            let expected_frames = (active_elapsed.as_secs_f64() * TARGET_SAMPLE_RATE as f64) as u64;
+            let approx_out =
+                ((nf as f64) * (TARGET_SAMPLE_RATE as f64 / fmt.sample_rate as f64)).round() as u64;
+            if expected_frames > frames_written + approx_out + silence_tolerance {
+                let pad_frames = (expected_frames - frames_written - approx_out) as usize;
                 scratch.clear();
                 scratch.resize(pad_frames * 4, 0);
                 let _ = wav.write_bytes(&scratch);
                 frames_written += pad_frames as u64;
             }
 
-            let is_silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data_ptr.is_null();
-            scratch.clear();
-            scratch.reserve(num_frames_usize * 4);
+            let is_silent = is_muted
+                || (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0
+                || data_ptr.is_null();
 
+            stereo_buf.clear();
             if is_silent {
-                scratch.resize(num_frames_usize * 4, 0);
+                stereo_buf.resize(nf, (0, 0));
             } else {
-                let total_bytes = num_frames_usize * fmt.block_align;
+                let total_bytes = nf * fmt.block_align;
                 let raw = unsafe { std::slice::from_raw_parts(data_ptr, total_bytes) };
-                for i in 0..num_frames_usize {
+                for i in 0..nf {
                     let offset = i * fmt.block_align;
                     let Some(frame) = raw.get(offset..offset + fmt.block_align) else {
                         break;
@@ -370,8 +417,7 @@ fn run_loopback_inner(
                     } else {
                         l
                     };
-                    scratch.extend_from_slice(&l.to_le_bytes());
-                    scratch.extend_from_slice(&r.to_le_bytes());
+                    stereo_buf.push((l, r));
                 }
             }
 
@@ -381,15 +427,17 @@ fn run_loopback_inner(
                     .map_err(|e| format!("释放音频缓冲失败: {e}"))?;
             }
 
+            scratch.clear();
+            resample_stereo(&stereo_buf, fmt.sample_rate, TARGET_SAMPLE_RATE, &mut scratch);
             if let Err(e) = wav.write_bytes(&scratch) {
                 let _ = unsafe { audio_client.Stop() };
                 return Err(format!("写入 WAV 失败: {e}"));
             }
-            frames_written += num_frames as u64;
+            frames_written += (scratch.len() / 4) as u64;
         }
 
         if !received_any {
-            let expected_frames = (active_elapsed.as_secs_f64() * fmt.sample_rate as f64) as u64;
+            let expected_frames = (active_elapsed.as_secs_f64() * TARGET_SAMPLE_RATE as f64) as u64;
             if expected_frames > frames_written + silence_tolerance {
                 let pad_frames = (expected_frames - frames_written) as usize;
                 scratch.clear();
@@ -407,7 +455,7 @@ fn run_loopback_inner(
 
     Ok(AudioSummary {
         wav_path,
-        sample_rate: fmt.sample_rate,
+        sample_rate: TARGET_SAMPLE_RATE,
         frames_written,
     })
 }
